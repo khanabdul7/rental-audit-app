@@ -94,6 +94,11 @@ textarea { min-height:70px; resize:vertical; }
 .close-confirm-modal { width:min(420px,92vw); background:white; border-radius:12px; padding:1.25rem; box-shadow:0 20px 60px #0005; }
 .close-confirm-modal h3 { margin-top:0; }
 .close-warning { font-style:italic; color:#64748b; margin-bottom:1rem; }
+.drive-modal-backdrop { position:fixed; inset:0; z-index:60; display:grid; place-items:center; background:#0f172a99; padding:1rem; }
+.drive-connect-modal { width:min(440px,92vw); background:white; border-radius:12px; padding:1.25rem; box-shadow:0 20px 60px #0005; }
+.drive-connect-modal h3 { margin-top:0; }
+.drive-connect-modal p { color:#64748b; }
+.drive-connect-modal .actions { justify-content:flex-end; }
 .muted { color:#64748b; }
 .login { min-height:100vh; display:grid; place-items:center; background:linear-gradient(135deg,#dbeafe,#eff6ff); }
 .login-card { background:white; width:min(380px,calc(100% - 2rem)); border-radius:16px; padding:2.5rem 1.5rem; text-align:center; box-shadow:0 12px 40px #1e293b20; }

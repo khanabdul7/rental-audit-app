@@ -12,6 +12,24 @@ type RateItem = { id:string; name:string; rate:number }
 type StoreData = { customers: Customer[]; audits: Audit[]; itemRates: RateItem[]; storeName: string }
 type AdminSession = { email: string; name: string }
 
+function mergeById<T extends {id:string}>(cloud:T[], local:T[]) {
+  const cloudIds = new Set(cloud.map(item => item.id))
+  return [...cloud, ...local.filter(item => !cloudIds.has(item.id))]
+}
+
+function mergeStoreData(cloud: StoreData, local: StoreData): StoreData {
+  return {
+    ...cloud,
+    customers: mergeById(cloud.customers || [], local.customers || []),
+    audits: mergeById(cloud.audits || [], local.audits || []),
+    itemRates: mergeById(cloud.itemRates || [], local.itemRates || []),
+    storeName: cloud.storeName || local.storeName,
+  }
+}
+
+const DRIVE_TOKEN_KEY = 'rental-drive-token'
+const DRIVE_TOKEN_EXPIRY_KEY = 'rental-drive-token-expiry'
+
 declare global {
   interface Window {
     google?: {
@@ -81,6 +99,9 @@ export default function App() {
   const [tab, setTab] = useState<AppTab>('dashboard')
   const [notice, setNotice] = useState('')
   const [navigationPlacement, setNavigationPlacement] = useState<'side'|'top'>(() => localStorage.getItem('navigation-placement') === 'top' ? 'top' : 'side')
+  const [drivePromptDismissed,setDrivePromptDismissed] = useState(false)
+  const driveConnectedPreference = session ? localStorage.getItem(`drive-connected:${session.email}`) === 'true' : false
+  const showDrivePrompt = !!session && !driveConnectedPreference && !drivePromptDismissed
 
   useEffect(() => { localStorage.setItem('navigation-placement', navigationPlacement) }, [navigationPlacement])
 
@@ -91,6 +112,43 @@ export default function App() {
     const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined
     if (!clientId) return
     let active = true
+
+    const connectDrive = async (token:string) => {
+      setDriveToken(token)
+      setDriveStatus('Loading Google Drive data...')
+      try {
+        let file = await findAppDataFile(token)
+        const localData = dataRef.current
+        if (!file) {
+          const merged = mergeStoreData(emptyData, localData)
+          const created = await createAppDataFile(token,JSON.stringify(merged))
+          file = { id:created.id,name:'rental-audit-data.json',modifiedTime:created.modifiedTime || new Date().toISOString() }
+          setData(merged)
+          lastUploadedData.current = JSON.stringify(merged)
+        } else {
+          const text = await readAppDataFile(token,file.id)
+          let cloudData: StoreData
+          try {
+            const parsed = JSON.parse(text) as StoreData | {data?:StoreData}
+            cloudData = 'data' in parsed && parsed.data ? parsed.data : parsed as StoreData
+          } catch {
+            cloudData = emptyData
+          }
+          const merged = mergeStoreData(cloudData, localData)
+          setData(merged)
+          lastUploadedData.current = JSON.stringify(merged)
+          if (JSON.stringify(cloudData) !== JSON.stringify(merged)) {
+            await updateAppDataFile(token,file.id,JSON.stringify(merged))
+          }
+        }
+        setDriveFileId(file.id)
+        localStorage.setItem(`drive-connected:${session.email}`,'true')
+        setDriveStatus('Google Drive connected')
+      } catch (error) {
+        setDriveStatus(error instanceof Error ? error.message : 'Google Drive sync failed')
+      }
+    }
+
     ensureGoogleScript().then(() => {
       if (!active) return
       driveTokenClient.current = window.google?.accounts.oauth2.initTokenClient({
@@ -101,41 +159,28 @@ export default function App() {
             setDriveStatus(response.error_description || 'Google Drive authorization failed')
             return
           }
-          setDriveToken(response.access_token)
-          setDriveStatus('Loading Google Drive data...')
-          void (async () => {
-            try {
-              let file = await findAppDataFile(response.access_token!)
-              if (!file) {
-                const created = await createAppDataFile(response.access_token!,JSON.stringify(dataRef.current))
-                file = { id:created.id,name:'rental-audit-data.json',modifiedTime:created.modifiedTime || new Date().toISOString() }
-              }
-              setDriveFileId(file.id)
-              const text = await readAppDataFile(response.access_token!,file.id)
-              let cloudData: StoreData
-              try {
-                const parsed = JSON.parse(text) as StoreData | { data?:StoreData }
-                cloudData = 'data' in parsed && parsed.data ? parsed.data : parsed as StoreData
-              } catch {
-                cloudData = dataRef.current
-              }
-              setData(cloudData)
-              lastUploadedData.current = JSON.stringify(cloudData)
-              setDriveStatus('Google Drive connected')
-            } catch (error) {
-              setDriveStatus(error instanceof Error ? error.message : 'Google Drive sync failed')
-            }
-          })()
+          const expiresIn = response.expires_in || 3600
+          sessionStorage.setItem(DRIVE_TOKEN_KEY,response.access_token)
+          sessionStorage.setItem(DRIVE_TOKEN_EXPIRY_KEY,String(Date.now() + expiresIn * 1000))
+          void connectDrive(response.access_token)
         },
         error_callback:(error) => setDriveStatus(error.message || 'Google Drive authorization was cancelled'),
       }) || null
+
+      const savedToken = sessionStorage.getItem(DRIVE_TOKEN_KEY)
+      const savedExpiry = Number(sessionStorage.getItem(DRIVE_TOKEN_EXPIRY_KEY) || '0')
+      if (savedToken && savedExpiry > Date.now()) {
+        void connectDrive(savedToken)
+      } else if (localStorage.getItem(`drive-connected:${session.email}`) === 'true') {
+        driveTokenClient.current?.requestAccessToken({prompt:''})
+      }
     }).catch(error => setDriveStatus(error instanceof Error ? error.message : 'Google services failed to load'))
     return () => { active=false }
   }, [session])
 
   const requestDriveAuthorization = useCallback(() => {
     if (!driveTokenClient.current) { setDriveStatus('Google services are still loading'); return }
-    driveTokenClient.current.requestAccessToken({ prompt:'consent' })
+    driveTokenClient.current.requestAccessToken({ prompt:'' })
   }, [])
 
   useEffect(() => {
@@ -163,6 +208,16 @@ export default function App() {
 
   return (
     <div className={`app-shell navigation-${navigationPlacement}`}>
+      {showDrivePrompt && <div className="drive-modal-backdrop" role="dialog" aria-modal="true">
+        <section className="drive-connect-modal">
+          <h3>Connect Google Drive</h3>
+          <p>Connect to load and keep this app's data synced with your Google account.</p>
+          <div className="actions">
+            <button onClick={() => setDrivePromptDismissed(true)}>Not now</button>
+            <button onClick={() => { setDrivePromptDismissed(true); requestDriveAuthorization() }}>Connect Google Drive</button>
+          </div>
+        </section>
+      </div>}
       {navigationPlacement === 'side' ? <aside>
         <div className="sidebar-title"><h2>Rental Audit</h2></div>
         <nav>

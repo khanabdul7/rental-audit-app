@@ -2,6 +2,7 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata'
 
 export type DriveTokenResponse = {
   access_token?: string
+  expires_in?: number
   error?: string
   error_description?: string
 }
