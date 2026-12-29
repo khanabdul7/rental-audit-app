@@ -8,7 +8,7 @@ Responsive React PWA for customer, rental-audit, dashboard, backup/restore, and 
 2. Copy `.env.example` to `.env.local`
 3. Create a Google OAuth 2.0 Web application client.
 4. Add every deployed PWA origin to Google authorized JavaScript origins.
-5. Set `VITE_GOOGLE_CLIENT_ID` and comma-separated `VITE_ADMIN_EMAILS`.
+5. Set `VITE_GOOGLE_CLIENT_ID` and comma-separated `VITE_ADMIN_EMAILS` (for example `admin@example.com,second-admin@example.com`).
 6. Run `npm run dev`, or `npm run build && npm run preview` for production preview.
 
 Google sign-in allowlisting is enforced in the PWA UI. For strong server-side authorization, add a backend/identity provider before production use.
