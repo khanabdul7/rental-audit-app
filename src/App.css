@@ -76,6 +76,11 @@ textarea { min-height:70px; resize:vertical; }
 .customer-form summary { display:none; cursor:pointer; font-weight:700; }
 .customer-form > .form { margin-top:.75rem; }
 .validation-error { color:#b91c1c; background:#fee2e2; border-radius:8px; padding:.55rem .65rem; margin:0; }
+.date-field { display:flex; flex-direction:column; gap:.25rem; color:#64748b; font-size:.8rem; }
+.entry-mode { display:flex; flex-wrap:wrap; gap:.75rem; border:1px solid #cbd5e1; border-radius:8px; padding:.65rem; }
+.entry-mode legend { padding:0 .35rem; color:#64748b; }
+.entry-mode label { display:flex; flex-direction:row; align-items:center; gap:.35rem; }
+.entry-mode input { width:auto; accent-color:#2563eb; }
 .danger { background:#b91c1c!important; }
 .count-badge { display:inline-block; margin-left:.35rem; background:#dbeafe; color:#1d4ed8; border-radius:999px; padding:.1rem .55rem; font-size:.85rem; }
 .section-heading { display:flex; justify-content:space-between; align-items:center; gap:.75rem; }

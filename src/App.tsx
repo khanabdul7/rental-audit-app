@@ -7,7 +7,8 @@ import type { DriveTokenResponse } from './driveSync'
 type Customer = { id: string; name: string; phone: string; address: string; notes: string; createdAt: string; updatedAt: string; inRecycleBin?: boolean; isDeleted?: boolean; deletedAt?: string }
 type RentalItem = { id: string; name: string; quantity: number; from: string; to: string; perDay: number }
 type AuditHistory = { reason: string; timestamp: string }
-type Audit = { id: string; customerId: string; items: RentalItem[]; status: 'Draft' | 'Active' | 'Billed' | 'Closed'; createdAt: string; updatedAt?: string; history?: AuditHistory[]; closedAmount?: number; closedNotes?: string; inRecycleBin?: boolean; isDeleted?: boolean; deletedAt?: string }
+type ExtraAuditInfo = { id:string; info:string; amount:number }
+type Audit = { id: string; customerId: string; items: RentalItem[]; extraInfo: ExtraAuditInfo[]; dispatchRent: string; dispatchAmount: number; dispatchInfoAdded?: boolean; status: 'Draft' | 'Active' | 'Billed' | 'Closed'; createdAt: string; updatedAt?: string; history?: AuditHistory[]; closedAmount?: number; closedNotes?: string; inRecycleBin?: boolean; isDeleted?: boolean; deletedAt?: string }
 type RateItem = { id:string; name:string; rate:number }
 type StoreData = { customers: Customer[]; audits: Audit[]; itemRates: RateItem[]; storeName: string }
 type AdminSession = { email: string; name: string }
@@ -385,8 +386,12 @@ function Customers({ data, setData }: { data: StoreData; setData: (data: StoreDa
 function Audits({ data, setData }: { data: StoreData; setData: (data: StoreData) => void }) {
   const [customerId, setCustomerId] = useState('')
   const [status, setStatus] = useState<Audit['status']>('Active')
+  const [entryMode,setEntryMode] = useState<'item'|'extra'>('item')
   const [items, setItems] = useState<RentalItem[]>([])
   const [item, setItem] = useState({ name:'', quantity:'1', from:'', to:'', perDay:'' })
+  const [dispatchRent,setDispatchRent] = useState('')
+  const [dispatchAmount,setDispatchAmount] = useState('')
+  const [extraInfo,setExtraInfo] = useState<ExtraAuditInfo[]>([])
   const [editId, setEditId] = useState<string | null>(null)
   const [pdfUrl, setPdfUrl] = useState('')
   const [pdfAuditId, setPdfAuditId] = useState('')
@@ -399,17 +404,29 @@ function Audits({ data, setData }: { data: StoreData; setData: (data: StoreData)
 
   useEffect(() => () => { if (pdfUrl) URL.revokeObjectURL(pdfUrl) }, [pdfUrl])
 
-  const addItem = () => {
-    if (!item.name.trim()) { setAuditValidation('Item name is required.'); return }
-    if (!item.quantity || Number(item.quantity) < 1) { setAuditValidation('Quantity must be greater than 0.'); return }
-    if (!item.perDay || Number(item.perDay) <= 0) { setAuditValidation('1 Item Amount/Day must be greater than 0.'); return }
-    if (!item.from) { setAuditValidation('From date is required.'); return }
-    if (!item.to) { setAuditValidation('To date is required.'); return }
-    if (item.from > item.to) { setAuditValidation('From date cannot be greater than To date.'); return }
+  const itemFilled = !!item.name.trim() || !!item.quantity || !!item.perDay || !!item.from || !!item.to
+  const infoFilled = !!dispatchRent.trim() || !!dispatchAmount
+  const addEntry = () => {
+    if (entryMode === 'item') {
+      if (!item.name.trim()) { setAuditValidation('Item name is required.'); return }
+      if (item.name.length > 30) { setAuditValidation('Item name cannot exceed 30 characters.'); return }
+      if (!item.quantity || Number(item.quantity) < 1) { setAuditValidation('Quantity must be greater than 0.'); return }
+      if (!item.perDay || Number(item.perDay) <= 0) { setAuditValidation('1 Item Amount/Day must be greater than 0.'); return }
+      if (!item.from) { setAuditValidation('From date is required.'); return }
+      if (!item.to) { setAuditValidation('To date is required.'); return }
+      if (item.from > item.to) { setAuditValidation('From date cannot be greater than To date.'); return }
+      setItems([...items,{ id:uid(), name:item.name, quantity:Number(item.quantity)||1, from:item.from, to:item.to, perDay:Number(item.perDay)||0 }])
+      setItem({ name:'', quantity:'1', from:'', to:'', perDay:'' })
+    } else {
+      if (!dispatchRent.trim()) { setAuditValidation('Extra info is required.'); return }
+      if (!dispatchAmount || Number(dispatchAmount) <= 0) { setAuditValidation('Extra amount must be greater than 0.'); return }
+      setExtraInfo([...extraInfo,{id:uid(),info:dispatchRent.trim(),amount:Number(dispatchAmount)}])
+      setDispatchRent('')
+      setDispatchAmount('')
+    }
     setAuditValidation('')
-    setItems([...items,{ id:uid(), name:item.name, quantity:Number(item.quantity)||1, from:item.from, to:item.to, perDay:Number(item.perDay)||0 }])
-    setItem({ name:'', quantity:'1', from:'', to:'', perDay:'' })
   }
+  const addButtonLabel = entryMode === 'item' ? 'Add item' : 'Add extra charges'
   const create = (skipCloseConfirm=false) => {
     if (!customerId) { setAuditValidation('Please select a customer.'); return }
     if (status !== 'Closed' && items.length === 0) { setAuditValidation('Please add at least one rental item.'); return }
@@ -425,17 +442,17 @@ function Audits({ data, setData }: { data: StoreData; setData: (data: StoreData)
     const now = new Date().toISOString()
     if (editId) {
       if (status === 'Closed') {
-        setData({ ...data, audits:data.audits.map(a => a.id === editId ? { ...a, customerId, items, status, updatedAt:now, closedAmount:Number(closedAmount), closedNotes, history:[...(a.history || []),{reason:'Audit closed',timestamp:now}] } : a) })
+        setData({ ...data, audits:data.audits.map(a => a.id === editId ? { ...a, customerId, items, extraInfo, dispatchRent:'', dispatchAmount:0, status, updatedAt:now, closedAmount:Number(closedAmount), closedNotes, history:[...(a.history || []),{reason:'Audit closed',timestamp:now}] } : a) })
       } else {
       const reason = window.prompt('Enter update reason for this audit:')
       if (!reason?.trim()) { setAuditValidation('Update reason is required.'); return }
-      setData({ ...data, audits:data.audits.map(a => a.id === editId ? { ...a, customerId, items, status, updatedAt:now, history:[...(a.history || []),{reason:reason.trim(),timestamp:now}] } : a) })
+      setData({ ...data, audits:data.audits.map(a => a.id === editId ? { ...a, customerId, items, extraInfo, dispatchRent:'', dispatchAmount:0, status, updatedAt:now, history:[...(a.history || []),{reason:reason.trim(),timestamp:now}] } : a) })
       }
-    } else setData({ ...data, audits:[...data.audits,{ id:uid(), customerId, items, status, createdAt:now, closedAmount:status === 'Closed' ? Number(closedAmount) : undefined, closedNotes:status === 'Closed' ? closedNotes : undefined, history:[], inRecycleBin:false,isDeleted:false }] })
-    setCustomerId(''); setItems([]); setEditId(null); setClosedAmount(''); setClosedNotes('')
+    } else setData({ ...data, audits:[...data.audits,{ id:uid(), customerId, items, extraInfo, dispatchRent:'', dispatchAmount:0, status, createdAt:now, closedAmount:status === 'Closed' ? Number(closedAmount) : undefined, closedNotes:status === 'Closed' ? closedNotes : undefined, history:[], inRecycleBin:false,isDeleted:false }] })
+    setCustomerId(''); setItems([]); setExtraInfo([]); setEditId(null); setClosedAmount(''); setClosedNotes(''); setDispatchRent(''); setDispatchAmount('')
   }
   const editAudit = (a: Audit) => {
-    setEditId(a.id); setCustomerId(a.customerId); setStatus(a.status); setItems(a.items.map(i => ({...i}))); setClosedAmount(a.closedAmount?.toString() || ''); setClosedNotes(a.closedNotes || '')
+    setEditId(a.id); setCustomerId(a.customerId); setStatus(a.status); setItems(a.items.map(i => ({...i}))); setExtraInfo(a.extraInfo || (a.dispatchRent || a.dispatchAmount ? [{id:uid(),info:a.dispatchRent || '-',amount:a.dispatchAmount || 0}] : [])); setDispatchRent(''); setDispatchAmount(''); setClosedAmount(a.closedAmount?.toString() || ''); setClosedNotes(a.closedNotes || '')
   }
   const makePdf = async (a: Audit) => {
     const { jsPDF } = await import('jspdf')
@@ -492,7 +509,14 @@ function Audits({ data, setData }: { data: StoreData; setData: (data: StoreData)
       grandTotal += total
       drawRow([String(index+1),i.name,String(i.quantity),i.from,i.to,String(days),i.perDay.toFixed(2),total.toFixed(2)],y,11); y += 11
     })
+    const extraRows = a.extraInfo || (a.dispatchInfoAdded && (a.dispatchRent || a.dispatchAmount) ? [{id:'legacy',info:a.dispatchRent || '-',amount:a.dispatchAmount || 0}] : [])
+    extraRows.forEach((extra,index) => {
+      const extraRowValues = [String(a.items.length + index + 1),extra.info,'-','-','-','-','-',extra.amount.toFixed(2)]
+      drawRow(extraRowValues,y,11); y += 11
+    })
     const billRowY = y
+    const extraTotal = extraRows.reduce((sum,extra) => sum + extra.amount,0)
+    const billAmount = grandTotal + extraTotal
     doc.setFillColor(50,66,101)
     doc.setDrawColor(...borderGray)
     doc.rect(left,billRowY,widths.reduce((a,b)=>a+b,0),11,'FD')
@@ -500,7 +524,7 @@ function Audits({ data, setData }: { data: StoreData; setData: (data: StoreData)
     doc.setFontSize(10)
     doc.setTextColor(255,255,255)
     doc.text('Bill Amount', left+128, billRowY+7.5, { align:'right' })
-    doc.text(grandTotal.toFixed(2), left+175, billRowY+7.5, { align:'right' })
+    doc.text(billAmount.toFixed(2), left+175, billRowY+7.5, { align:'right' })
     return doc
   }
   const bill = async (a: Audit) => {
@@ -534,16 +558,23 @@ function Audits({ data, setData }: { data: StoreData; setData: (data: StoreData)
         <select value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Select customer</option>{data.customers.filter(c => !c.inRecycleBin && !c.isDeleted).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
         <select value={status} onChange={e => setStatus(e.target.value as Audit['status'])}><option>Draft</option><option>Active</option><option>Billed</option><option>Closed</option></select>
         {status === 'Closed' ? <>
-          <input type="number" min="0" step="0.01" inputMode="decimal" placeholder="Amount received" value={closedAmount} onChange={e => setClosedAmount(e.target.value.replace(/[^0-9.]/g,''))} />
+          <input type="number" min="0" step="1" inputMode="numeric" placeholder="Amount received" value={closedAmount} onChange={e => setClosedAmount(e.target.value.replace(/[^0-9]/g,''))} />
           <textarea maxLength={200} placeholder="Closed audit notes (optional)" value={closedNotes} onChange={e => setClosedNotes(e.target.value)} />
           {auditValidation && <p className="validation-error" role="alert">{auditValidation}</p>}
           <button type="button" onClick={() => create()}>{editId ? 'Close audit' : 'Close audit'}</button>
         </> : <>
-          <input maxLength={10} placeholder="Item name (max 10)" value={item.name} onChange={e => setItem({...item,name:e.target.value})} />
-          <div className="row"><input type="number" min="1" placeholder="Qty" value={item.quantity} onChange={e => setItem({...item,quantity:e.target.value})} /><input type="number" min="0" step="0.01" placeholder="1 Item Amount/Day" value={item.perDay} onChange={e => setItem({...item,perDay:e.target.value})} /></div>
-          <div className="row"><input type="date" value={item.from} onChange={e => setItem({...item,from:e.target.value})} /><input type="date" value={item.to} onChange={e => setItem({...item,to:e.target.value})} /></div>
-          <button type="button" onClick={addItem}>Add item</button>
+          <fieldset className="entry-mode"><legend>Entry type</legend><label><input type="radio" name="entryMode" value="item" checked={entryMode==='item'} onChange={() => setEntryMode('item')} /> Add Item</label><label><input type="radio" name="entryMode" value="extra" checked={entryMode==='extra'} onChange={() => setEntryMode('extra')} /> Extra Charges</label></fieldset>
+          {entryMode === 'item' ? <>
+            <input maxLength={30} placeholder="Item name (max 30)" value={item.name} onChange={e => setItem({...item,name:e.target.value})} />
+            <div className="row"><input type="number" min="1" step="1" placeholder="Qty" value={item.quantity} onChange={e => setItem({...item,quantity:e.target.value})} /><input type="number" min="0" step="1" placeholder="1 Item Amount/Day" value={item.perDay} onChange={e => setItem({...item,perDay:e.target.value})} /></div>
+            <div className="row"><label className="date-field"><span>From</span><input type="date" aria-label="From date" value={item.from} onChange={e => setItem({...item,from:e.target.value})} /></label><label className="date-field"><span>To</span><input type="date" aria-label="To date" value={item.to} onChange={e => setItem({...item,to:e.target.value})} /></label></div>
+          </> : <>
+            <input type="text" maxLength={100} placeholder="Extra info" value={dispatchRent} onChange={e => setDispatchRent(e.target.value)} />
+            <input type="number" min="0" step="1" inputMode="numeric" placeholder="Extra amount" value={dispatchAmount} onChange={e => setDispatchAmount(e.target.value.replace(/[^0-9]/g,''))} />
+          </>}
+          <button type="button" onClick={addEntry} disabled={entryMode==='item' ? !itemFilled : !infoFilled}>{addButtonLabel}</button>
           {items.map(i => <div className="list-row" key={i.id}><span>{i.name} × {i.quantity}</span><button onClick={() => setItems(items.filter(x => x.id !== i.id))}>Remove</button></div>)}
+          {extraInfo.map(i => <div className="list-row" key={i.id}><span>{i.info} · {i.amount}</span><button onClick={() => setExtraInfo(extraInfo.filter(x => x.id !== i.id))}>Remove</button></div>)}
           {auditValidation && <p className="validation-error" role="alert">{auditValidation}</p>}
           <button type="button" onClick={() => create()}>{editId ? 'Update audit' : 'Create audit'}</button>
         </>}
@@ -551,7 +582,7 @@ function Audits({ data, setData }: { data: StoreData; setData: (data: StoreData)
     </section>
     <section className="panel">
       <div className="section-heading"><h3>Audits</h3><div className="count-toggle"><button className={countPeriod==='month'?'active':''} onClick={() => setCountPeriod('month')}>Month</button><button className={countPeriod==='year'?'active':''} onClick={() => setCountPeriod('year')}>Year</button><button className={countPeriod==='total'?'active':''} onClick={() => setCountPeriod('total')}>Total</button><strong>{periodCount}</strong></div></div>
-      <div className="records-scroll audit-records">{activeAudits.map(a => <div className="list-row audit" key={a.id}><div><b>{data.customers.find(c => c.id === a.customerId)?.name || 'Unknown'}</b><small>{a.status} · {a.items.length} item(s)</small></div><div className="actions"><button disabled={a.status==='Closed'} onClick={() => editAudit(a)}>Edit</button>{(a.history?.length || 0)>0 && <button onClick={() => setHistoryAuditId(a.id)}>History</button>}<button onClick={() => viewPdf(a)}>View PDF</button><button onClick={() => bill(a)}>Generate PDF</button><button className="danger" onClick={() => { if(window.confirm('Move this audit to Recycle Bin?')) setData({...data,audits:data.audits.map(x=>x.id===a.id?{...x,inRecycleBin:true,deletedAt:new Date().toISOString()}:x)}) }}>Delete</button></div></div>)}</div>
+      <div className="records-scroll audit-records">{activeAudits.map(a => <div className="list-row audit" key={a.id}><div><b>{data.customers.find(c => c.id === a.customerId)?.name || 'Unknown'}</b><small>{a.status} · {a.items.length} item(s)</small>{(a.extraInfo || []).map(extra => <small key={extra.id}>{extra.info} · {extra.amount.toFixed(2)}</small>)}</div><div className="actions"><button disabled={a.status==='Closed'} onClick={() => editAudit(a)}>Edit</button>{(a.history?.length || 0)>0 && <button onClick={() => setHistoryAuditId(a.id)}>History</button>}<button onClick={() => viewPdf(a)}>View PDF</button><button onClick={() => bill(a)}>Generate PDF</button><button className="danger" onClick={() => { if(window.confirm('Move this audit to Recycle Bin?')) setData({...data,audits:data.audits.map(x=>x.id===a.id?{...x,inRecycleBin:true,deletedAt:new Date().toISOString()}:x)}) }}>Delete</button></div></div>)}</div>
     </section>
     {historyAuditId && <div className="modal-backdrop" role="dialog" aria-modal="true" onMouseDown={e=>{ if(e.target===e.currentTarget) setHistoryAuditId(null) }}>
       <section className="history-modal">
@@ -577,7 +608,7 @@ function ItemRateList({ data, setData }: { data: StoreData; setData: (data: Stor
     setName('');setRate('');setMessage('')
   }
   return <div className="grid">
-    <section className="panel"><h3>Add item &amp; rate</h3><div className="form"><input maxLength={30} placeholder="Item name" value={name} onChange={e=>setName(e.target.value)} /><input type="number" min="0.01" step="0.01" placeholder="Rate per day" value={rate} onChange={e=>setRate(e.target.value.replace(/[^0-9.]/g,''))} />{message&&<p className="validation-error">{message}</p>}<button onClick={add}>Add</button></div></section>
+    <section className="panel"><h3>Add item &amp; rate</h3><div className="form"><input maxLength={30} placeholder="Item name" value={name} onChange={e=>setName(e.target.value)} /><input type="number" min="1" step="1" placeholder="Rate per day" value={rate} onChange={e=>setRate(e.target.value.replace(/[^0-9]/g,''))} />{message&&<p className="validation-error">{message}</p>}<button onClick={add}>Add</button></div></section>
     <section className="panel"><h3>Item &amp; Rate List</h3><div className="records-scroll">{(data.itemRates||[]).map(i=><div className="list-row" key={i.id}><div><b>{i.name}</b><small>{i.rate.toFixed(2)} / day</small></div><button className="danger" onClick={()=>setData({...data,itemRates:data.itemRates.filter(x=>x.id!==i.id)})}>Delete</button></div>)}</div></section>
   </div>
 }
